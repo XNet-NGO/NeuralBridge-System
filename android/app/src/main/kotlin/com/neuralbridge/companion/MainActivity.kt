@@ -106,8 +106,6 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        com.neuralbridge.companion.shell.ShelldClient.autoGrantAllPrivileges(packageName)
-
         findViews()
         setupTabs()
         setupMasterToggle()
@@ -121,7 +119,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        com.neuralbridge.companion.shell.ShelldClient.autoGrantAllPrivileges(packageName)
+        NeuralBridgeAccessibilityService.instance?.tryConsumeMediaProjectionConsent()
         updateAllPermissionStatus()
         startLogStream()
         statusHandler.post(statusRunnable)
@@ -224,13 +222,13 @@ class MainActivity : Activity() {
 
     private fun setupMasterToggle() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val enabled = prefs.getBoolean(KEY_ENABLED, true)
+        val enabled = prefs.getBoolean(KEY_ENABLED, false)
         masterToggle.isChecked = enabled
 
         masterToggle.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean(KEY_ENABLED, isChecked).apply()
             if (isChecked) {
-                com.neuralbridge.companion.shell.ShelldClient.autoGrantAllPrivileges(packageName)
+                requestNotificationPermissionIfNeeded()
                 NeuralBridgeAccessibilityService.instance?.enable()
             } else {
                 NeuralBridgeAccessibilityService.instance?.disable()
@@ -249,18 +247,17 @@ class MainActivity : Activity() {
         val service = NeuralBridgeAccessibilityService.instance
         val isRunning = service != null
         val httpActive = if (enabled) service?.isHttpClientActive() ?: false else false
-        val shelldAvailable = com.neuralbridge.companion.shell.ShelldClient.isAvailable()
 
         // Header
         if (!enabled) {
             statusDot.setBackgroundColor(getColor(R.color.status_inactive))
             overallStatusText.text = "DISABLED"
-        } else if (shelldAvailable || isRunning) {
+        } else if (isRunning && isAccessibilityServiceEnabled()) {
             statusDot.setBackgroundResource(R.drawable.bg_status_dot)
-            overallStatusText.text = if (httpActive) "CONNECTED" else "ALL SYSTEMS READY"
+            overallStatusText.text = if (httpActive) "ALL SYSTEMS READY" else "WAITING FOR CONNECTION"
         } else {
             statusDot.setBackgroundColor(getColor(R.color.status_error))
-            overallStatusText.text = "SHELL DAEMON DISCONNECTED"
+            overallStatusText.text = "SETUP INCOMPLETE"
         }
 
         // Connection hero card
@@ -290,18 +287,19 @@ class MainActivity : Activity() {
         }
 
         // 3-up status grid
-        accessibilityStatusBar.setBackgroundColor(getColor(if (shelldAvailable) R.color.status_active else R.color.status_inactive))
-        accessibilityStatusTextView.text = if (shelldAvailable) "UID 2000" else "OFF"
-        accessibilityStatusTextView.setTextColor(getColor(if (shelldAvailable) R.color.success else R.color.status_error))
+        val accessibilityOn = isAccessibilityServiceEnabled()
+        accessibilityStatusBar.setBackgroundColor(getColor(if (accessibilityOn) R.color.status_active else R.color.status_inactive))
+        accessibilityStatusTextView.text = if (accessibilityOn) "ACTIVE" else "OFF"
+        accessibilityStatusTextView.setTextColor(getColor(if (accessibilityOn) R.color.success else R.color.status_error))
 
         val mcpServerRunning = service?.getMcpHttpActive() ?: false
         mcpStatusBar.setBackgroundColor(getColor(if (mcpServerRunning) R.color.status_active else R.color.status_inactive))
         mcpStatusText.text = if (mcpServerRunning) "RUNNING" else "OFF"
         mcpStatusText.setTextColor(getColor(if (mcpServerRunning) R.color.success else R.color.status_error))
 
-        val screenshotReady = shelldAvailable || (service?.hasMediaProjectionPermission() ?: false)
+        val screenshotReady = service?.hasMediaProjectionPermission() ?: false
         screenshotStatusBar.setBackgroundColor(getColor(if (screenshotReady) R.color.status_active else R.color.status_inactive))
-        screenshotStatusText.text = if (screenshotReady) "DIRECT" else "OFF"
+        screenshotStatusText.text = if (screenshotReady) "FAST" else "SLOW"
         screenshotStatusText.setTextColor(getColor(if (screenshotReady) R.color.success else R.color.warning))
     }
 
@@ -338,31 +336,41 @@ class MainActivity : Activity() {
     // ========================================================================
 
     private fun setupSetupTab() {
-        // X-NIX Privileged System Dashboard (Zero manual setup prompts)
-        addPermissionCard(
-            "X-NIX Shell Daemon",
-            "Standing UID 2000 (AID_SHELL) execution via @xnix-shelld"
-        ) {}
+        // Create permission cards
+        addPermissionCard("AccessibilityService", "Core automation service for UI control and observation") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        addPermissionCard("Notification Listener", "Access full notification content") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            addPermissionCard("Post Notifications", "Show foreground service notification") {
+                requestNotificationPermissionIfNeeded()
+            }
+        }
+        addPermissionCard("Battery Optimization", "Prevent Android from killing the service") {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+            } catch (e: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:$packageName")
+                        })
+                    } catch (err: Exception) {
+                        Log.w("MainActivity", "Battery optimization settings not available", err)
+                    }
+                }
+            }
+        }
+        addPermissionCard("MediaProjection", "Enable fast screenshot capture (60ms)") {
+            startActivity(Intent(this, com.neuralbridge.companion.screenshot.ScreenshotConsentActivity::class.java))
+        }
 
-        addPermissionCard(
-            "Touch & Input Injection",
-            "Hardware-level gesture and key injection via INJECT_EVENTS"
-        ) {}
-
-        addPermissionCard(
-            "Direct Vision Capture",
-            "Zero-consent framebuffer capture via SurfaceControl / screencap"
-        ) {}
-
-        addPermissionCard(
-            "Background Execution",
-            "Whitelisted from battery optimization and background restrictions"
-        ) {}
-
-        addPermissionCard(
-            "SELinux Confinement",
-            "Dedicated neuralbridge_app domain connected to privileged daemon"
-        ) {}
     }
 
     private data class PermissionCardViews(
@@ -385,29 +393,28 @@ class MainActivity : Activity() {
     }
 
     private fun updateAllPermissionStatus() {
-        val shelldAvailable = com.neuralbridge.companion.shell.ShelldClient.isAvailable()
-        val statuses = listOf(
-            shelldAvailable,
-            shelldAvailable,
-            shelldAvailable,
-            isBatteryOptimizationExempt() || shelldAvailable,
-            true
-        )
+        val statuses = buildList {
+            add(isAccessibilityServiceEnabled())
+            add(isNotificationListenerEnabled())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(isPostNotificationsGranted())
+            add(isBatteryOptimizationExempt())
+            add(NeuralBridgeAccessibilityService.instance?.hasMediaProjectionPermission() ?: false)
+        }
 
         val granted = statuses.count { it }
         val total = statuses.size
 
-        permissionProgressLabel.text = "X-NIX SYSTEM PRIVILEGES ($granted/$total ACTIVE)"
+        permissionProgressLabel.text = "PERMISSIONS $granted/$total"
         permissionProgressBar.max = total
         permissionProgressBar.progress = granted
 
         permissionCards.forEachIndexed { i, card ->
-            val isGranted = statuses.getOrNull(i) ?: true
+            val isGranted = statuses[i]
             card.statusIcon.text = if (isGranted) "✓" else "✗"
             card.statusIcon.setTextColor(getColor(if (isGranted) R.color.success else R.color.status_error))
-            card.button.text = if (isGranted) "PRE-AUTHORIZED" else "DISCONNECTED"
-            card.button.isEnabled = false
-            card.button.alpha = if (isGranted) 0.6f else 1.0f
+            card.button.text = if (isGranted) "GRANTED" else "GRANT"
+            card.button.isEnabled = !isGranted
+            card.button.alpha = if (isGranted) 0.5f else 1.0f
         }
     }
 

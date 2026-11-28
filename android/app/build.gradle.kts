@@ -14,7 +14,7 @@ android {
         minSdk = 24  // Android 7.0 - required for AccessibilityService.dispatchGesture()
         targetSdk = 34
         versionCode = 4
-        versionName = "0.2.1-xnix"
+        versionName = "0.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
