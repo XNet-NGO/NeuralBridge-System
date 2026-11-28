@@ -13,8 +13,8 @@ android {
         applicationId = "com.neuralbridge.companion"
         minSdk = 24  // Android 7.0 - required for AccessibilityService.dispatchGesture()
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.2.0-xnix"
+        versionCode = 4
+        versionName = "0.2.1-xnix"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
